@@ -1,0 +1,11 @@
+Codex accounts for DeepSeek Harness
+Local extension developed 2026-11-18. Apache License 2.0.
+Includes modified portions of dsh-codex 0.3.2 by its upstream contributors.
+Source: https://github.com/Yan-Zero/dsh-codex
+Full Apache-2.0 license: vendor/dsh-codex/LICENSE
+Source provenance and modifications: vendor/dsh-codex/NOTICE.md
+Version 0.3.0 restores dsh-codex transport and adds official Codex workspace binding,
+quota-verified migration, account-generation isolation and local chat nicknames.
+Modern compatibility code retained from version 0.2.0 adapts ChatGPT OAuth portions of @earendil-works/pi-ai 1.4.0 (MIT).
+Full MIT license and attribution: vendor/pi-ai/LICENSE and vendor/pi-ai/NOTICE.md.
+The original two-person icon is created for this extension; it is not an OpenAI logo.
