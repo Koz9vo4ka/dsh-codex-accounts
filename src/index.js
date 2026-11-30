@@ -45,7 +45,10 @@ export function apply(ctx, config) {
     }),
     readUsage: store => accountUsage(store, requestFetch),
   });
-  const manager = createAccountMigration(native, modern);
+  const manager = createAccountMigration(native, modern, provider => {
+    try { ctx.emit('llm/models-updated', provider); }
+    catch (error) { ctx.logger.warn('Could not refresh Codex account models', error); }
+  });
   const fastModes = new AccountFastModes(() => ctx.openAICodex.fastModePreferences?.().fastModeDefault === true);
   const fastModeActions = createFastModeActions(manager, fastModes);
   ctx.effect(() => () => { fastModes.clear(); return manager.dispose(); });
@@ -74,6 +77,7 @@ export function apply(ctx, config) {
     const oldAdapter = createAccountAdapter({ ...common, credentials: modern.get(entry.id).store, requestFetch: guardedFetch('chatgpt') });
     ctx.llm.registerAdapter([entry.provider], createMigratingAdapter(nativeAdapter, oldAdapter, () => manager.binding(entry.id), {
       prepareOptions,
+      modelMode: () => manager.modelMode(entry.id),
       assertBinding: captured => manager.assertBinding(entry.id, captured),
       runBound: (binding, action) => requestContext.run({ id: entry.id, binding }, action),
     }));

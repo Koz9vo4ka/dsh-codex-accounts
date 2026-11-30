@@ -31,7 +31,15 @@ export function createMigratingAdapter(native, modern, resolveBinding, guards = 
     providerRetryPolicy: (...args) => current.providerRetryPolicy(...args),
     imageRequestPricing: (...args) => current.imageRequestPricing(...args),
     imageRequestTarget: (...args) => current.imageRequestTarget(...args),
-    async listModels(...args) { return (await choose()).adapter.listModels(...args); },
+    async listModels(...args) {
+      if (!guards.modelMode) return (await choose()).adapter.listModels(...args);
+      const mode = await guards.modelMode();
+      // Keep the adapter registered for saved conversations, but advertise no
+      // models until this slot has a committed authorization.
+      if (mode === undefined) return [];
+      current = mode === 'chatgpt' ? modern : native;
+      return current.listModels(...args);
+    },
     async resolveModel(...args) { return (await choose()).adapter.resolveModel(...args); },
     async prepareCall(...args) {
       const { adapter, binding } = await choose();

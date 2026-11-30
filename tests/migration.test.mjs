@@ -8,20 +8,48 @@ const nativeGrant = { type: 'oauth', access: 'native-fixture', refresh: 'native-
 const modernGrant = { type: 'oauth', access: 'modern-fixture', refresh: 'modern-refresh', expires: Date.now() + 3600000, clientId: 'issued-client', scopes: ['chatgpt.tokens.use.direct'] };
 const quota = { rateLimits: [{ id: 'codex', windows: [{ remainingPercent: 83, windowSeconds: 604800, resetAt: 2000000000 }] }] };
 function deferred() { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b; }); return { promise, resolve, reject }; }
-async function fixture(readUsage) {
+async function fixture(readUsage, { legacy = true, onModelsChanged } = {}) {
   const data = new Map();
   const records = { async readRecord(key) { return structuredClone(data.get(key)); }, async modifyRecord(key, fn) { const next = await fn(structuredClone(data.get(key))); if (next !== undefined) data.set(key, structuredClone(next)); }, async deleteRecord(key) { data.delete(key); } };
   const accounts = [{ id: 'account-2', label: 'Codex 2' }];
   const modern = new AccountManager(accounts, { innerProvider: 'openai', authMode: 'chatgpt', createStore: id => new AccountCredentialStore(records, `modern/${id}`, { provider: 'openai', validate: validateChatGPTCredential, version: 2 }), login: async()=>{}, readUsage: async()=>({ rateLimits: [] }) });
-  await modern.get('account-2').store.modify('openai', () => modernGrant);
+  if (legacy) await modern.get('account-2').store.modify('openai', () => modernGrant);
   const native = new AccountManager(accounts, { createStore: id => new AccountCredentialStore(records, `native/${id}`), readUsage,
     login: (interaction, store) => stageNativeLogin(interaction, store, async (ui, staging) => {
       ui.notify({ type: 'auth_url', url: 'https://auth.openai.com/oauth/authorize?state=test' });
       await staging.modify('openai-codex', () => nativeGrant);
     }, readUsage, async()=>{ throw new Error('No network'); }),
   });
-  return { facade: createAccountMigration(native, modern), native, modern, data };
+  return { facade: createAccountMigration(native, modern, onModelsChanged), native, modern, data };
 }
+
+test('model discovery hides unsigned and provisional slots and refreshes after login and logout', async () => {
+  const id = 'account-2';
+  const reading = deferred(), result = deferred();
+  const updates = [];
+  const f = await fixture(async () => { reading.resolve(); return result.promise; }, {
+    legacy: false, onModelsChanged: provider => updates.push(provider),
+  });
+  const adapter = tag => ({ async listModels() { return [tag]; }, async resolveModel() { return tag; } });
+  const mixed = createMigratingAdapter(adapter('native'), adapter('modern'), () => f.facade.binding(id), {
+    modelMode: () => f.facade.modelMode(id),
+  });
+  try {
+    assert.deepEqual(await mixed.listModels(), []);
+    assert.equal(await mixed.resolveModel(), 'native'); // saved selections aren't rewritten
+    await f.facade.signIn(id); await reading.promise;
+    assert.deepEqual(await mixed.listModels(), []);
+    const login = f.native.get(id).operation.done;
+    result.resolve(quota); await login;
+    assert.deepEqual(updates, ['codex-account-2']);
+    assert.deepEqual(await mixed.listModels(), ['native']);
+    const logout = f.facade.logout(id);
+    assert.deepEqual(await mixed.listModels(), []);
+    await logout;
+    assert.deepEqual(updates, ['codex-account-2', 'codex-account-2']);
+    assert.deepEqual(await mixed.listModels(), []);
+  } finally { result.resolve(quota); await f.facade.dispose(); }
+});
 test('migration retains working modern route until real quota read succeeds', async () => {
   const reading = deferred(), result = deferred();
   const f = await fixture(async () => { reading.resolve(); return result.promise; });
@@ -29,6 +57,7 @@ test('migration retains working modern route until real quota read succeeds', as
   await f.facade.signIn('account-2'); await reading.promise;
   assert.equal(await f.facade.mode('account-2'), 'chatgpt');
   assert.equal((await f.facade.status('account-2')).fallbackActive, true);
+  assert.equal(await f.facade.modelMode('account-2'), 'chatgpt');
   assert.equal(await f.native.get('account-2').store.read('openai-codex'), undefined);
   result.resolve(quota); await f.native.get('account-2').operation.done;
   assert.equal(await f.facade.mode('account-2'), 'codex');

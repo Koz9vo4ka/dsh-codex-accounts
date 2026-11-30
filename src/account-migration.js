@@ -36,20 +36,30 @@ export async function stageNativeLogin(interaction, target, login, readUsage, re
 }
 
 /** The old grant remains explicit compatibility mode, never an error fallback for a native request. */
-export function createAccountMigration(native, modern) {
+export function createAccountMigration(native, modern, onModelsChanged = () => {}) {
   const transitions = new Map(); let disposed = false;
-  async function mode(id) {
-    if (disposed || transitions.has(id)) throw new Error('Account operation in progress');
+  async function mode(id, activeOnly = false) {
+    const unavailable = () => disposed || transitions.has(id);
+    if (unavailable()) {
+      if (activeOnly) return undefined;
+      throw new Error('Account operation in progress');
+    }
+    const visible = selected => activeOnly && unavailable() ? undefined : selected;
     const entry = native.get(id);
     if (entry.rollbackFailed) {
-      if (await modern.get(id).store.read('openai')) return 'chatgpt';
+      if (await modern.get(id).store.read('openai')) return visible('chatgpt');
+      if (activeOnly) return undefined;
       throw new Error('Account cancellation requires cleanup');
     }
     const credential = await entry.store.read('openai-codex');
-    if (credential && !entry.operation?.newLogin) return 'codex';
-    if (await modern.get(id).store.read('openai')) return 'chatgpt';
+    if (credential && !entry.operation?.newLogin) return visible('codex');
+    if (await modern.get(id).store.read('openai')) return visible('chatgpt');
+    if (activeOnly) return undefined;
     if (entry.operation?.newLogin) throw new Error('Native account sign-in has not committed');
     return 'codex';
+  }
+  function notify(id) {
+    if (!disposed) onModelsChanged(native.get(id).provider);
   }
   async function binding(id) {
     const initial = { codex: native.get(id).generation, chatgpt: modern.get(id).generation };
@@ -78,14 +88,23 @@ export function createAccountMigration(native, modern) {
   }
   return {
     accounts: native.accounts, mode, binding, assertBinding, status,
+    modelMode: id => mode(id, true),
     async list(includeChallenge = true) { return { accounts: await Promise.all([...native.accounts.keys()].map(id => status(id, includeChallenge))), originalProvider: 'openai-codex', version: '0.3.4' }; },
-    signIn(id, method = 'browser') { if (transitions.has(id)) throw new Error('Account operation in progress'); return native.signIn(id, method); },
+    signIn(id, method = 'browser') {
+      if (transitions.has(id)) throw new Error('Account operation in progress');
+      const entry = native.get(id);
+      const previous = entry.operation;
+      const challenge = native.signIn(id, method);
+      // A credential-write event may run while the login is still provisional.
+      if (entry.operation !== previous) void entry.operation.done.then(() => notify(id)).catch(() => {});
+      return challenge;
+    },
     selectWorkspace: (id, choice, attemptId) => native.selectWorkspace(id, choice, attemptId),
-    cancel: id => native.cancel(id),
+    cancel: id => native.cancel(id).finally(() => notify(id)),
     logout(id) {
       if (transitions.has(id)) return transitions.get(id);
       // Explicit slot logout clears its retained migration grant too; never the original provider.
-      const task = Promise.resolve().then(async () => { await native.logout(id); await modern.logout(id); return { ok: true }; }).finally(() => { if (transitions.get(id) === task) transitions.delete(id); });
+      const task = Promise.resolve().then(async () => { await native.logout(id); await modern.logout(id); return { ok: true }; }).finally(() => { if (transitions.get(id) === task) { transitions.delete(id); notify(id); } });
       transitions.set(id, task);
       return task;
     },

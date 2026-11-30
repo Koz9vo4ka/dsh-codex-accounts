@@ -1,6 +1,6 @@
 # Codex Accounts for DeepSeek Harness
 
-Use more than one ChatGPT account in DeepSeek Harness (DSH) without signing out of your main Codex account. This plugin adds three providers to the model picker: **Codex 2**, **Codex 3**, and **Codex 4**. Choose one per chat, or switch accounts in an existing conversation. Each account keeps its own sign-in and quota.
+Use more than one ChatGPT account in DeepSeek Harness (DSH) without signing out of your main Codex account. This plugin adds three providers to the model picker: **Codex 2**, **Codex 3**, and **Codex 4**. Only signed-in slots appear in the model picker. Choose one per chat, or switch accounts in an existing conversation. Each account keeps its own sign-in and quota.
 
 ## Install
 
